@@ -22,6 +22,7 @@ import {
 	eq,
 	gt,
 	inArray,
+	isNotNull,
 	isNull,
 	max,
 	ne,
@@ -609,6 +610,36 @@ export class DatabaseService {
 			volumeId: chapterRecord.volume?.platformId ?? "",
 			contentHash: chapterRecord.contentHash ?? null,
 		};
+	}
+
+	async getNovelChapterContentHashes(
+		platform: string,
+		novelPlatformId: string,
+	): Promise<Map<string, string>> {
+		await this.ensureReady();
+		const rows = await this.db
+			.select({
+				chapterId: chapters.platformId,
+				contentHash: chapters.contentHash,
+			})
+			.from(chapters)
+			.innerJoin(novels, eq(chapters.novelId, novels.id))
+			.where(
+				and(
+					eq(novels.platform, platform),
+					eq(novels.platformId, novelPlatformId),
+					isNotNull(chapters.contentHash),
+				),
+			)
+			.all();
+
+		const result = new Map<string, string>();
+		for (const row of rows) {
+			if (row.contentHash) {
+				result.set(row.chapterId, row.contentHash);
+			}
+		}
+		return result;
 	}
 
 	async addNovelContentHash(

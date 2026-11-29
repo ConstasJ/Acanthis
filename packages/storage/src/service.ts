@@ -109,6 +109,16 @@ export class StorageService {
 		return await this.db.getChapterFromId(platform, platformId);
 	}
 
+	async getNovelChapterContentHashes(
+		platform: string,
+		novelPlatformId: string,
+	): Promise<Map<string, string>> {
+		return await this.db.getNovelChapterContentHashes(
+			platform,
+			novelPlatformId,
+		);
+	}
+
 	async addNovelContentHash(
 		platform: string,
 		chapterId: string,
