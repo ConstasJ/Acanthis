@@ -1,3 +1,19 @@
+export {
+	type ChapterBlockMatch,
+	type ChapterGrepContextLine,
+	type ChapterTextBlock,
+	compileGrepMatcher,
+	decodeHtmlEntities,
+	formatChapterBlocks,
+	type GrepBlocksOptions,
+	type GrepMatcherOptions,
+	grepChapterBlocks,
+	InvalidGrepPatternError,
+	type NovelGrepCoverage,
+	type NovelGrepMatch,
+	type NovelGrepResult,
+	parseChapterHtmlToBlocks,
+} from "./chapterText";
 export { type ContentNode, joinChapterHtml } from "./content";
 export {
 	buildDescrambleMapping,
@@ -33,3 +49,7 @@ export type {
 	Volume,
 } from "./types";
 export { runTimeout } from "./utils";
+export {
+	parseVolumeSelection,
+	VolumeSelectionError,
+} from "./volumeSelection";
