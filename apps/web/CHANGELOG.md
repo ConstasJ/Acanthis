@@ -1,5 +1,12 @@
 # @acanthis-dec/web
 
+## 0.4.1
+
+### Patch Changes
+
+- Updated dependencies [780418d]
+  - @acanthis-dec/core@1.6.0
+
 ## 0.4.0
 
 ### Minor Changes

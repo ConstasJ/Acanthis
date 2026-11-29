@@ -1,5 +1,13 @@
 # @acanthis-dec/linovelib
 
+## 1.4.8
+
+### Patch Changes
+
+- Updated dependencies [780418d]
+  - @acanthis-dec/core@1.6.0
+  - @acanthis-dec/storage@1.4.0
+
 ## 1.4.7
 
 ### Patch Changes
