@@ -1,9 +1,19 @@
 import type {
 	Novel,
+	NovelGrepResult,
 	NovelInfo,
 	NovelSearchResult,
 	NovelSourceDescriptor,
 } from "@acanthis-dec/core";
+
+export interface NovelGrepRequestOptions {
+	query: string;
+	regex?: boolean | undefined;
+	caseSensitive?: boolean | undefined;
+	volumes?: string | undefined;
+	context?: number | undefined;
+	limit?: number | undefined;
+}
 
 export interface PaginatedNovelsResponse {
 	items: NovelInfo[];
@@ -291,6 +301,34 @@ export class AcanthisApiClient {
 		const params = new URLSearchParams({ novelId });
 		return await this.requestJson<{ content: string }>(
 			`/v1/${encodedSource}/chapter/${encodedChapterId}?${params.toString()}`,
+		);
+	}
+
+	async grepNovel(
+		source: string,
+		novelId: string,
+		options: NovelGrepRequestOptions,
+	): Promise<NovelGrepResult> {
+		const encodedSource = encodeURIComponent(source);
+		const encodedNovelId = encodeURIComponent(novelId);
+		const params = new URLSearchParams({ q: options.query });
+		if (options.regex) {
+			params.set("regex", "true");
+		}
+		if (options.caseSensitive) {
+			params.set("caseSensitive", "true");
+		}
+		if (options.volumes !== undefined && options.volumes.trim() !== "") {
+			params.set("volumes", options.volumes.trim());
+		}
+		if (options.context !== undefined) {
+			params.set("context", String(options.context));
+		}
+		if (options.limit !== undefined) {
+			params.set("limit", String(options.limit));
+		}
+		return await this.requestJson<NovelGrepResult>(
+			`/v1/${encodedSource}/novel/${encodedNovelId}/grep?${params.toString()}`,
 		);
 	}
 

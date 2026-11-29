@@ -9,9 +9,12 @@ import {
 } from "citty";
 import pkg from "../package.json" with { type: "json" };
 import { configCommand } from "./commands/config";
+import { dumpCommand } from "./commands/dump";
 import { exportCommand } from "./commands/export";
+import { grepCommand } from "./commands/grep";
 import { infoCommand } from "./commands/info";
 import { listCommand } from "./commands/list";
+import { readCommand } from "./commands/read";
 import { searchCommand } from "./commands/search";
 import {
 	CliValidationError,
@@ -21,10 +24,15 @@ import {
 	writeErrorLine,
 } from "./commands/shared";
 import { sourcesCommand } from "./commands/sources";
+import { tocCommand } from "./commands/toc";
 import { runInteractiveWizard } from "./interactive";
 
 const subCommands: SubCommandsDef = {
 	export: exportCommand,
+	toc: tocCommand,
+	read: readCommand,
+	grep: grepCommand,
+	dump: dumpCommand,
 	search: searchCommand,
 	list: listCommand,
 	sources: sourcesCommand,

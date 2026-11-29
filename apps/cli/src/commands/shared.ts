@@ -1,3 +1,4 @@
+import { InvalidGrepPatternError } from "@acanthis-dec/core";
 import pc from "picocolors";
 import { ApiClientError } from "../client";
 import { CliConfigError, loadCliConfig } from "../config";
@@ -54,6 +55,7 @@ export function getErrorExitCode(error: unknown): number {
 		error instanceof CliConfigError ||
 		error instanceof CliValidationError ||
 		error instanceof VolumeSelectionError ||
+		error instanceof InvalidGrepPatternError ||
 		isCittyCliError(error)
 	) {
 		return 2;

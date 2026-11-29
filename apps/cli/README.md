@@ -77,6 +77,31 @@ Display novel metadata, 1-based volume numbers, chapter counts, and unresolved `
 
 - Options: `-s, --server <url>`, `--source <platform>`, `-t, --token <token>`, `--json`
 
+#### `acanthis toc <novelIdOrUrl>`
+
+List the full volume and chapter table of contents with 1-based global indices (`#1..#N`), volume coordinates (`v1:c1`), chapter IDs, and local cache status.
+
+- Options: `-v, --volumes <spec>`, `-s, --server <url>`, `--source <platform>`, `-t, --token <token>`, `--json`
+
+#### `acanthis read <novelIdOrUrl> <chapterRef>`
+
+Read one or more chapters as clean Markdown, plain text (images automatically stripped for Agent token efficiency), or raw HTML. Uses the transparent local chapter cache automatically.
+
+- `<chapterRef>` accepts global index (`12`, `12-15`, `1,3-5`), volume coordinate (`v2:c3`), or raw chapter ID
+- Options: `-f, --format <md|text|html>` (default `md`), `-p, --paragraphs <range>` (1-based slice such as `1-40`), `--no-cache`, `-s, --server <url>`, `--source <platform>`, `-t, --token <token>`, `--json`
+
+#### `acanthis grep <novelIdOrUrl> <pattern>`
+
+Search inside novel text with exact `[V<vol> C<chap> P<para>]` citations and surrounding context paragraphs. Calls the API server's `GET /v1/:source/novel/:novelId/grep` endpoint first, supplements uncached chapters from the CLI local cache (or falls back gracefully on older servers), and optionally pulls remaining chapters on demand.
+
+- Options: `-v, --volumes <spec>`, `-r, --regex`, `--case-sensitive`, `-C, --context <0-5>` (default `1`), `-n, --limit <1-200>` (default `50`), `--fetch`, `--local-only`, `-s, --server <url>`, `--source <platform>`, `-t, --token <token>`, `--json`
+
+#### `acanthis dump <novelIdOrUrl>`
+
+Dump a novel (or selected volumes) into a structured Markdown/plain-text directory tree (`meta.json` + `01-<Volume>/001-<Chapter>.md` with YAML frontmatter, images stripped) so Agents or external tools can run `rg`/`grep` locally with zero repeated network requests.
+
+- Options: `-o, --output <dir>`, `--no-subdir`, `-v, --volumes <spec>`, `-f, --format <md|txt>` (default `md`), `--overwrite`, `--strict`, `--no-cache`, `-s, --server <url>`, `--source <platform>`, `-t, --token <token>`, `--json`
+
 #### `acanthis config <action> [key] [value]`
 
 Manage persistent user configuration.
@@ -99,6 +124,7 @@ Configuration is resolved in 4 tiers (highest priority first):
    - `ACANTHIS_API_TOKEN`
    - `ACANTHIS_SOURCE`
    - `ACANTHIS_OUTPUT_DIR`
+   - `ACANTHIS_CACHE_DIR` (optional override for the transparent chapter cache directory; defaults to `%LOCALAPPDATA%\acanthis\cache` on Windows or `${XDG_CACHE_HOME:-~/.cache}/acanthis` on Unix)
 3. **User config file**:
    - Windows: `%APPDATA%\acanthis\config.json`
    - macOS / Linux: `${XDG_CONFIG_HOME:-~/.config}/acanthis/config.json`

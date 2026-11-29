@@ -77,6 +77,31 @@ acanthis
 
 - 选项：`-s, --server <url>`、`--source <platform>`、`-t, --token <token>`、`--json`
 
+#### `acanthis toc <novelIdOrUrl>`
+
+输出完整的「分卷 → 章节」目录清单，包含全局 1 基章号（`#1..#N`）、卷内坐标（`v1:c1`）、章节 ID 及本地缓存命中状态。
+
+- 选项：`-v, --volumes <spec>`、`-s, --server <url>`、`--source <platform>`、`-t, --token <token>`、`--json`
+
+#### `acanthis read <novelIdOrUrl> <chapterRef>`
+
+按需读取单章或连续多章正文，自动清洗为干净的 Markdown 或纯文本（默认过滤图片节点以节省 Agent Token），也支持原始 HTML；自动读写本地透明章节缓存。
+
+- `<chapterRef>` 支持全局章号（`12`、`12-15`、`1,3-5`）、卷内坐标（`v2:c3`）或原始章节 ID
+- 选项：`-f, --format <md|text|html>`（默认 `md`）、`-p, --paragraphs <range>`（1 基段落切片，如 `1-40`）、`--no-cache`、`-s, --server <url>`、`--source <platform>`、`-t, --token <token>`、`--json`
+
+#### `acanthis grep <novelIdOrUrl> <pattern>`
+
+在小说正文中检索关键词或正则，返回带精确 `[V<卷> C<章> P<段>]` 出处坐标及前后上下文段落的结果。默认优先调用服务端 `GET /v1/:source/novel/:novelId/grep` 扫描服务端缓存，再以 CLI 本地缓存补齐缺失章节（连接旧版服务端时自动静默降级为本地扫描）；传入 `--fetch` 可按需拉取剩余未缓存章节以达到 100% 覆盖。
+
+- 选项：`-v, --volumes <spec>`、`-r, --regex`、`--case-sensitive`、`-C, --context <0-5>`（默认 `1`）、`-n, --limit <1-200>`（默认 `50`）、`--fetch`、`--local-only`、`-s, --server <url>`、`--source <platform>`、`-t, --token <token>`、`--json`
+
+#### `acanthis dump <novelIdOrUrl>`
+
+将整本小说或指定分卷导出为结构化 Markdown/纯文本工作区（`meta.json` + `01-<分卷名>/001-<章节名>.md`，含 YAML frontmatter，默认过滤图片），便于 Agent 或外部工具直接用 `rg`/`grep` 零网络开销反复考据。
+
+- 选项：`-o, --output <dir>`、`--no-subdir`、`-v, --volumes <spec>`、`-f, --format <md|txt>`（默认 `md`）、`--overwrite`、`--strict`、`--no-cache`、`-s, --server <url>`、`--source <platform>`、`-t, --token <token>`、`--json`
+
 #### `acanthis config <action> [key] [value]`
 
 管理本地持久化配置文件。
@@ -99,6 +124,7 @@ acanthis
    - `ACANTHIS_API_TOKEN`
    - `ACANTHIS_SOURCE`
    - `ACANTHIS_OUTPUT_DIR`
+   - `ACANTHIS_CACHE_DIR`（可选覆盖本地透明章节缓存目录；Windows 默认为 `%LOCALAPPDATA%\acanthis\cache`，macOS / Linux 默认为 `${XDG_CACHE_HOME:-~/.cache}/acanthis`）
 3. **用户配置文件**：
    - Windows：`%APPDATA%\acanthis\config.json`
    - macOS / Linux：`${XDG_CONFIG_HOME:-~/.config}/acanthis/config.json`
