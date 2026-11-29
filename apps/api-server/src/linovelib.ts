@@ -4,12 +4,20 @@ import {
 	HttpStatusError,
 	NetworkError,
 } from "@acanthis-dec/browser-fetch";
-import type {
-	ExploreHomeData,
-	ExploreNovelItem,
-	ExplorePage,
-	Novel,
-	NovelSearchResult,
+import {
+	compileGrepMatcher,
+	type ExploreHomeData,
+	type ExploreNovelItem,
+	type ExplorePage,
+	grepChapterBlocks,
+	InvalidGrepPatternError,
+	type Novel,
+	type NovelGrepMatch,
+	type NovelGrepResult,
+	type NovelSearchResult,
+	parseChapterHtmlToBlocks,
+	parseVolumeSelection,
+	VolumeSelectionError,
 } from "@acanthis-dec/core";
 import {
 	extractChapterIllustrationUrls,
@@ -53,6 +61,8 @@ import {
 	homeQuerySchema,
 	illustrationParamSchema,
 	novelDetailResponseSchema,
+	novelGrepQuerySchema,
+	novelGrepResponseSchema,
 	novelParamSchema,
 	novelStyleQuerySchema,
 	novelsQuerySchema,
@@ -935,6 +945,220 @@ export function createLinovelibRoutes(deps: LinovelibRouteDeps) {
 					return respondWithNovel(validCachedNovel);
 				}
 				return c.json({ error: "Novel not found" }, 404);
+			} catch (error) {
+				return handleLinovelibError(c, logger, error);
+			}
+		},
+	);
+
+	app.get(
+		"/novel/:novelId/grep",
+		describeRoute({
+			tags: ["Linovelib"],
+			operationId: "grepLinovelibNovel",
+			summary: "在已缓存小说正文中执行全文检索",
+			description:
+				"扫描服务端本地已缓存的章节正文，返回带精确分卷/章节/段落坐标及上下文窗口的命中结果，并附带缓存覆盖率与未缓存章节 ID 列表（不自动回源抓取未缓存章节）",
+			security: bearerSecurity,
+			responses: {
+				200: jsonResponse(
+					novelGrepResponseSchema,
+					"成功返回书内全文检索命中结果与覆盖率统计",
+				),
+				400: validationErrorResponse,
+				401: unauthorizedResponse,
+				404: jsonResponse(
+					legacyErrorSchema,
+					"小说不存在或回源返回空结果（{ error: 'Novel not found' }）",
+				),
+				500: internalErrorResponse,
+				...upstreamErrorResponses,
+			},
+		}),
+		validator("param", novelParamSchema),
+		validator("query", novelGrepQuerySchema),
+		async (c) => {
+			try {
+				const startAt = Date.now();
+				const { novelId } = c.req.valid("param");
+				const { q, regex, caseSensitive, volumes, context, limit } =
+					c.req.valid("query");
+
+				let matcher: (text: string) => boolean;
+				try {
+					matcher = compileGrepMatcher(q, { regex, caseSensitive });
+				} catch (error) {
+					if (error instanceof InvalidGrepPatternError) {
+						return c.json({ code: 40000, message: error.message }, 400);
+					}
+					throw error;
+				}
+
+				let novel = await storageService.getNovelCache("linovelib", novelId);
+				if (!novel || novel.volumes.length === 0) {
+					const fetched = await linovelibClient.getNovelInfo(novelId);
+					if (
+						fetched &&
+						fetched.title.trim() !== "" &&
+						fetched.volumes.length > 0
+					) {
+						await storageService.addNovelCache(fetched);
+						novel = fetched;
+					}
+				}
+				if (!novel) {
+					return c.json({ error: "Novel not found" }, 404);
+				}
+
+				const volumeIndexMap = new Map<string, number>();
+				const globalChapterIndexMap = new Map<string, number>();
+				let globalChapterCounter = 0;
+				for (let vIdx = 0; vIdx < novel.volumes.length; vIdx += 1) {
+					const volume = novel.volumes[vIdx];
+					if (!volume) continue;
+					volumeIndexMap.set(volume.id, vIdx + 1);
+					for (const chapter of volume.chapters) {
+						globalChapterCounter += 1;
+						globalChapterIndexMap.set(chapter.id, globalChapterCounter);
+					}
+				}
+
+				let selectedVolumes: Novel["volumes"];
+				try {
+					selectedVolumes = parseVolumeSelection(volumes, novel.volumes);
+				} catch (error) {
+					if (error instanceof VolumeSelectionError) {
+						return c.json({ code: 40000, message: error.message }, 400);
+					}
+					throw error;
+				}
+
+				const contentHashes = await storageService.getNovelChapterContentHashes(
+					"linovelib",
+					novelId,
+				);
+
+				interface ChapterTarget {
+					volumeIndex: number;
+					volumeId: string;
+					volumeTitle: string;
+					chapterIndex: number;
+					chapterId: string;
+					chapterTitle: string;
+					contentHash: string;
+				}
+
+				const cachedTargets: ChapterTarget[] = [];
+				const uncachedChapterIds: string[] = [];
+				let totalChapters = 0;
+
+				for (const volume of selectedVolumes) {
+					const volumeIndex = volumeIndexMap.get(volume.id) ?? 1;
+					for (const chapter of volume.chapters) {
+						if (chapter.id.startsWith("TOBEDETERMINED")) {
+							continue;
+						}
+						totalChapters += 1;
+						const contentHash = contentHashes.get(chapter.id);
+						if (!contentHash) {
+							uncachedChapterIds.push(chapter.id);
+							continue;
+						}
+						cachedTargets.push({
+							volumeIndex,
+							volumeId: volume.id,
+							volumeTitle: volume.title,
+							chapterIndex: globalChapterIndexMap.get(chapter.id) ?? 1,
+							chapterId: chapter.id,
+							chapterTitle: chapter.title,
+							contentHash,
+						});
+					}
+				}
+
+				const matches: NovelGrepMatch[] = [];
+				let scannedChapters = 0;
+				let truncated = false;
+				const BATCH_SIZE = 8;
+
+				for (let i = 0; i < cachedTargets.length; i += BATCH_SIZE) {
+					const batch = cachedTargets.slice(i, i + BATCH_SIZE);
+					const batchHtmls = await Promise.all(
+						batch.map((target) =>
+							storageService.getNovelContent(target.contentHash),
+						),
+					);
+
+					for (let j = 0; j < batch.length; j += 1) {
+						const target = batch[j];
+						const rawHtml = batchHtmls[j];
+						if (!target) continue;
+						if (!rawHtml) {
+							uncachedChapterIds.push(target.chapterId);
+							continue;
+						}
+						scannedChapters += 1;
+						const blocks = parseChapterHtmlToBlocks(rawHtml);
+						const remaining = limit - matches.length;
+						const chapterMatches = grepChapterBlocks(blocks, matcher, {
+							context,
+							limit: remaining + 1,
+						});
+						for (const item of chapterMatches) {
+							if (matches.length >= limit) {
+								truncated = true;
+								break;
+							}
+							matches.push({
+								volumeIndex: target.volumeIndex,
+								volumeId: target.volumeId,
+								volumeTitle: target.volumeTitle,
+								chapterIndex: target.chapterIndex,
+								chapterId: target.chapterId,
+								chapterTitle: target.chapterTitle,
+								paragraphIndex: item.paragraphIndex,
+								text: item.text,
+								contextBefore: item.contextBefore,
+								contextAfter: item.contextAfter,
+							});
+						}
+						if (truncated) {
+							break;
+						}
+					}
+
+					if (truncated) {
+						break;
+					}
+				}
+
+				const result: NovelGrepResult = {
+					novelId,
+					title: novel.title,
+					query: q,
+					regex,
+					caseSensitive,
+					context,
+					limit,
+					matches,
+					coverage: {
+						totalChapters,
+						cachedChapters: totalChapters - uncachedChapterIds.length,
+						scannedChapters,
+						uncachedChapterIds,
+						truncated,
+					},
+				};
+
+				logger.debug(
+					`[Grep] 书内全文检索完成: novelId=${novelId} q=${JSON.stringify(q)} matches=${matches.length} scanned=${scannedChapters}/${totalChapters} duration=${Date.now() - startAt}ms`,
+				);
+
+				return c.json({
+					code: 0,
+					message: "Success",
+					data: result,
+				});
 			} catch (error) {
 				return handleLinovelibError(c, logger, error);
 			}

@@ -13,6 +13,7 @@ import type {
 	ExploreSectionLayout,
 	ExploreSectionMoreTarget,
 	Novel,
+	NovelGrepResult,
 	NovelInfo,
 	NovelSearchResult,
 	NovelStatus,
@@ -139,6 +140,41 @@ export const searchQuerySchema = z.object({
 		.min(1, "Keyword is required")
 		.describe("搜索关键词"),
 	style: outputStyleSchema.optional(),
+});
+
+export const novelGrepQuerySchema = z.object({
+	q: z
+		.string()
+		.trim()
+		.min(1, "Search query q is required")
+		.max(200, "Search query q must be at most 200 characters")
+		.describe("检索关键词或正则表达式"),
+	regex: queryBooleanSchema.describe(
+		"是否将 q 作为正则表达式解析（默认 false，按普通子串匹配）",
+	),
+	caseSensitive: queryBooleanSchema.describe(
+		"是否区分大小写（默认 false，忽略大小写）",
+	),
+	volumes: z
+		.string()
+		.trim()
+		.min(1)
+		.optional()
+		.describe("可选分卷筛选表达式（如 1,3-5 或分卷 ID）"),
+	context: z.coerce
+		.number()
+		.int()
+		.min(0)
+		.max(5)
+		.default(1)
+		.describe("每条命中的前后上下文段落数（0-5，默认 1）"),
+	limit: z.coerce
+		.number()
+		.int()
+		.min(1)
+		.max(200)
+		.default(50)
+		.describe("最多返回的命中条数（1-200，默认 50）"),
 });
 
 export const homeQuerySchema = z.object({
@@ -494,3 +530,66 @@ export const searchResponseSchema = createSuccessEnvelopeSchema(
 			"当 style=lnreader 时为 LNReaderNovelItem[]，否则为 NovelSearchResult[]",
 		),
 );
+
+export const novelGrepContextLineSchema = z
+	.object({
+		paragraphIndex: z.number().int().min(1).describe("1-based 段落编号"),
+		text: z.string().describe("上下文纯文本段落"),
+	})
+	.meta({ id: "NovelGrepContextLine" });
+
+export const novelGrepMatchSchema = z
+	.object({
+		volumeIndex: z.number().int().min(1).describe("1-based 分卷序号"),
+		volumeId: z.string().describe("分卷 ID"),
+		volumeTitle: z.string().describe("分卷标题"),
+		chapterIndex: z.number().int().min(1).describe("1-based 全书章节序号"),
+		chapterId: z.string().describe("章节 ID"),
+		chapterTitle: z.string().describe("章节标题"),
+		paragraphIndex: z.number().int().min(1).describe("1-based 段落编号"),
+		text: z.string().describe("命中段落纯文本"),
+		contextBefore: z
+			.array(novelGrepContextLineSchema)
+			.describe("命中段落之前的上下文段落"),
+		contextAfter: z
+			.array(novelGrepContextLineSchema)
+			.describe("命中段落之后的上下文段落"),
+	})
+	.meta({ id: "NovelGrepMatch" });
+
+export const novelGrepCoverageSchema = z
+	.object({
+		totalChapters: z.number().int().min(0).describe("筛选范围内的有效总章节数"),
+		cachedChapters: z
+			.number()
+			.int()
+			.min(0)
+			.describe("服务端本地已缓存正文并参与检索的章节数"),
+		scannedChapters: z
+			.number()
+			.int()
+			.min(0)
+			.describe("本次实际完成扫描的章节数"),
+		uncachedChapterIds: z
+			.array(z.string())
+			.describe("服务端尚未缓存正文的章节 ID 列表"),
+		truncated: z.boolean().describe("结果是否因达到 limit 上限而截断"),
+	})
+	.meta({ id: "NovelGrepCoverage" });
+
+export const novelGrepDataSchema = z
+	.object({
+		novelId: z.string().describe("小说 ID"),
+		title: z.string().describe("小说标题"),
+		query: z.string().describe("检索关键词或正则表达式"),
+		regex: z.boolean().describe("是否按正则匹配"),
+		caseSensitive: z.boolean().describe("是否区分大小写"),
+		context: z.number().int().min(0).max(5).describe("上下文段落数"),
+		limit: z.number().int().min(1).max(200).describe("命中条数上限"),
+		matches: z.array(novelGrepMatchSchema).describe("命中的段落及出处列表"),
+		coverage: novelGrepCoverageSchema.describe("服务端缓存覆盖率统计"),
+	})
+	.meta({ id: "NovelGrepData" }) satisfies z.ZodType<NovelGrepResult>;
+
+export const novelGrepResponseSchema =
+	createSuccessEnvelopeSchema(novelGrepDataSchema);
