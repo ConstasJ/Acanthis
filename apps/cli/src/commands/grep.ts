@@ -239,8 +239,9 @@ export const grepCommand = defineCommand({
 				);
 
 				if (html === undefined && shouldFetch) {
+					const pct = Math.round(((idx + 1) / targetEntries.length) * 100);
 					writeProgressLine(
-						`Fetching missing chapter ${idx + 1}/${targetEntries.length}: #${entry.chapterIndex} ${entry.chapterTitle}`,
+						`[grep] [${idx + 1}/${targetEntries.length} ${pct}%] fetching V${entry.volumeIndex} #${entry.chapterIndex} ${entry.chapterTitle}`,
 						isJson,
 					);
 					try {

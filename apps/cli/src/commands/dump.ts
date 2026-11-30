@@ -27,6 +27,23 @@ import {
 
 type DumpFormat = "md" | "txt";
 
+const SKIP_PROGRESS_BATCH_SIZE = 20;
+
+function formatPercent(current: number, total: number): string {
+	if (total <= 0) {
+		return "100%";
+	}
+	return `${Math.round((current / total) * 100)}%`;
+}
+
+function writeDumpStatus(message: string, isJson: boolean): void {
+	if (isJson) {
+		writeProgressLine(message, true);
+		return;
+	}
+	process.stdout.write(`${message}\n`);
+}
+
 async function fileExists(filePath: string): Promise<boolean> {
 	try {
 		await fs.access(filePath);
@@ -162,6 +179,7 @@ export const dumpCommand = defineCommand({
 			volumesSpec = trimmed;
 		}
 
+		const startedAt = Date.now();
 		const config = await resolveCommandConfig({
 			server: args.server,
 			source: args.source,
@@ -169,6 +187,10 @@ export const dumpCommand = defineCommand({
 			output: args.output,
 		});
 		const client = new AcanthisApiClient(config.serverUrl, config.token);
+		writeDumpStatus(
+			`[dump] Fetching novel metadata for ${novelId} (source=${config.defaultSource})...`,
+			isJson,
+		);
 		const novel = await client.getNovel(config.defaultSource, novelId);
 
 		const allEntries = buildFlatChapterIndex(novel);
@@ -185,14 +207,34 @@ export const dumpCommand = defineCommand({
 		);
 		await fs.mkdir(targetDir, { recursive: true });
 
+		writeDumpStatus(
+			`[dump] "${novel.title}" — ${selectedVolumes.length} volume(s), ${targetEntries.length} chapter(s) (format=${format}) -> ${targetDir}`,
+			isJson,
+		);
+
 		const overwrite = Boolean(args.overwrite);
 		const strict = Boolean(args.strict);
 		const noCache = args.cache === false;
 
 		let writtenCount = 0;
+		let fetchedCount = 0;
+		let cacheHitCount = 0;
 		let skippedCount = 0;
 		let failedCount = 0;
+		let pendingSkippedSinceReport = 0;
 		const warnings: string[] = [];
+
+		const flushSkippedProgress = (processed: number) => {
+			if (pendingSkippedSinceReport <= 0) {
+				return;
+			}
+			const pct = formatPercent(processed, targetEntries.length);
+			writeDumpStatus(
+				`[dump] [${processed}/${targetEntries.length} ${pct}] skipped ${pendingSkippedSinceReport} existing chapter(s)`,
+				isJson,
+			);
+			pendingSkippedSinceReport = 0;
+		};
 
 		interface DumpedChapterMeta {
 			chapterIndex: number;
@@ -211,8 +253,11 @@ export const dumpCommand = defineCommand({
 		for (let i = 0; i < targetEntries.length; i += 1) {
 			const entry = targetEntries[i];
 			if (!entry) continue;
+			const processed = i + 1;
+			const pct = formatPercent(processed, targetEntries.length);
 
 			if (entry.unresolved) {
+				flushSkippedProgress(i);
 				const msg = `Unresolved chapter #${entry.chapterIndex} "${entry.chapterTitle}" (${entry.chapterId})`;
 				if (strict) {
 					throw new Error(`${msg}. Aborting because --strict is enabled.`);
@@ -240,6 +285,10 @@ export const dumpCommand = defineCommand({
 
 			if (!overwrite && (await fileExists(fullPath))) {
 				skippedCount += 1;
+				pendingSkippedSinceReport += 1;
+				if (pendingSkippedSinceReport >= SKIP_PROGRESS_BATCH_SIZE) {
+					flushSkippedProgress(processed);
+				}
 				chapterRecords.push({
 					chapterIndex: entry.chapterIndex,
 					volumeIndex: entry.volumeIndex,
@@ -254,13 +303,10 @@ export const dumpCommand = defineCommand({
 				continue;
 			}
 
-			writeProgressLine(
-				`[${i + 1}/${targetEntries.length}] V${entry.volumeIndex} #${entry.chapterIndex} ${entry.chapterTitle}`,
-				isJson,
-			);
+			flushSkippedProgress(i);
 
 			try {
-				const { html } = await fetchChapterHtmlWithCache(client, {
+				const { html, fromCache } = await fetchChapterHtmlWithCache(client, {
 					source: config.defaultSource,
 					novelId,
 					chapterId: entry.chapterId,
@@ -290,6 +336,16 @@ export const dumpCommand = defineCommand({
 				await fs.mkdir(path.dirname(fullPath), { recursive: true });
 				await fs.writeFile(fullPath, fileContent, "utf8");
 				writtenCount += 1;
+				if (fromCache) {
+					cacheHitCount += 1;
+				} else {
+					fetchedCount += 1;
+				}
+				const sourceTag = fromCache ? "cached" : "fetched";
+				writeDumpStatus(
+					`[dump] [${processed}/${targetEntries.length} ${pct}] written (${sourceTag}) V${entry.volumeIndex} #${entry.chapterIndex} ${entry.chapterTitle}`,
+					isJson,
+				);
 				chapterRecords.push({
 					chapterIndex: entry.chapterIndex,
 					volumeIndex: entry.volumeIndex,
@@ -323,6 +379,8 @@ export const dumpCommand = defineCommand({
 			}
 		}
 
+		flushSkippedProgress(targetEntries.length);
+
 		const metaPath = path.join(targetDir, "meta.json");
 		const metaPayload = {
 			novelId: novel.id,
@@ -343,6 +401,7 @@ export const dumpCommand = defineCommand({
 			"utf8",
 		);
 
+		const durationMs = Date.now() - startedAt;
 		const summary = {
 			novelId: novel.id,
 			novelTitle: novel.title,
@@ -352,8 +411,11 @@ export const dumpCommand = defineCommand({
 			metaPath,
 			totalChapters: targetEntries.length,
 			writtenChapters: writtenCount,
+			fetchedChapters: fetchedCount,
+			cachedChapters: cacheHitCount,
 			skippedChapters: skippedCount,
 			failedChapters: failedCount,
+			durationMs,
 			warnings,
 		};
 
@@ -362,8 +424,9 @@ export const dumpCommand = defineCommand({
 			return;
 		}
 
+		const durationSec = (durationMs / 1000).toFixed(1);
 		process.stdout.write(
-			`\n${pc.bold(novel.title)} ${pc.dim(`(format=${format}, written=${writtenCount}, skipped=${skippedCount}, failed=${failedCount})`)}\n`,
+			`\n${pc.bold(novel.title)} ${pc.dim(`(format=${format}, written=${writtenCount} [fetched=${fetchedCount}, cached=${cacheHitCount}], skipped=${skippedCount}, failed=${failedCount}, ${durationSec}s)`)}\n`,
 		);
 		process.stdout.write(`  Output: ${targetDir}\n`);
 		process.stdout.write(`  Index:  ${metaPath}\n`);
